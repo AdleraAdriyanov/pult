@@ -36,8 +36,9 @@
 <script>
 let currentState = "1";
 
-function getGistId() { return localStorage.getItem("gh_gist") || ""; }
-function getToken() { return localStorage.getItem("gh_token") || ""; }
+function clean(str) { return (str || "").replace(/[^a-zA-Z0-9_]/g, ""); }
+function getGistId() { return clean(localStorage.getItem("gh_gist")); }
+function getToken() { return clean(localStorage.getItem("gh_token")); }
 
 function resetCreds() {
   localStorage.removeItem("gh_gist");
@@ -46,8 +47,8 @@ function resetCreds() {
 }
 
 function saveCreds() {
-  const g = document.getElementById("gistInput").value.trim();
-  const t = document.getElementById("tokenInput").value.trim();
+  const g = clean(document.getElementById("gistInput").value);
+  const t = clean(document.getElementById("tokenInput").value);
   if (g && t) {
     localStorage.setItem("gh_gist", g);
     localStorage.setItem("gh_token", t);
@@ -65,9 +66,9 @@ async function checkStatus() {
   }
   document.getElementById("setup").style.display = "none";
   try {
-    const res = await fetch(`https://github.com{gistId}?t=${Date.now()}`, {
+    const res = await fetch("https://github.com" + gistId + "?t=" + Date.now(), {
       headers: { 
-        "Authorization": `Bearer ${token}`,
+        "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json"
       }
     });
@@ -76,14 +77,10 @@ async function checkStatus() {
       return;
     }
     const data = await res.json();
-    if (!data.files || !data.files["status.txt"]) {
-      document.getElementById("statusBox").innerText = "Файл status.txt не найден";
-      return;
-    }
     currentState = data.files["status.txt"].content.trim();
     updateUI();
   } catch (e) {
-    document.getElementById("statusBox").innerText = "Нет связи: " + e.message;
+    document.getElementById("statusBox").innerText = "Блок сети: " + e.message;
   }
 }
 
@@ -112,10 +109,10 @@ async function toggleState() {
   btn.disabled = true;
   btn.innerText = "Отправка...";
   try {
-    const res = await fetch(`https://github.com{gistId}`, {
+    const res = await fetch("https://github.com" + gistId, {
       method: "PATCH",
       headers: {
-        "Authorization": `Bearer ${token}`,
+        "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json",
         "Content-Type": "application/json"
       },
