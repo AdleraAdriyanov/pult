@@ -20,67 +20,79 @@
 </head>
 <body>
 <div class="card">
-  <div style="font-size: 16px; color: #aaa;">Управление</div>
+  <div style="font-size: 16px; color: #aaa;">Управление ПК</div>
   <div id="statusBox" class="status">Загрузка...</div>
   <button id="toggleBtn" class="btn-toggle" onclick="toggleState()" disabled>Подождите...</button>
   
   <div id="setup" style="margin-top: 20px; border-top: 1px solid #333; padding-top: 15px;">
-    <input type="text" id="gistInput" placeholder="Вставь Gist ID">
-    <input type="password" id="tokenInput" placeholder="Вставь GitHub Token (ghp_...)">
-    <button style="background:#333; color:#fff; padding:10px; font-size:14px;" onclick="saveCreds()">Сохранить</button>
+    <input type="password" id="tokenInput" placeholder="Вставь Яндекс OAuth-токен">
+    <button style="background:#333; color:#fff; padding:10px; font-size:14px;" onclick="saveToken()">Сохранить</button>
   </div>
   <div id="msg" class="small"></div>
-  <div class="reset-link" onclick="resetCreds()">Сбросить ID и токен</div>
+  <div class="reset-link" onclick="resetToken()">Сбросить токен</div>
 </div>
 
 <script>
+const FILE_PATH = "disk:/pc_block.txt";
 let currentState = "1";
 
-function clean(str) { return (str || "").replace(/[^a-zA-Z0-9_]/g, ""); }
-function getGistId() { return clean(localStorage.getItem("gh_gist")); }
-function getToken() { return clean(localStorage.getItem("gh_token")); }
+function clean(str) { return (str || "").replace(/[^a-zA-Z0-9_-]/g, ""); }
+function getToken() { return clean(localStorage.getItem("ya_token")); }
 
-function resetCreds() {
-  localStorage.removeItem("gh_gist");
-  localStorage.removeItem("gh_token");
+function resetToken() {
+  localStorage.removeItem("ya_token");
   location.reload();
 }
 
-function saveCreds() {
-  const g = clean(document.getElementById("gistInput").value);
+function saveToken() {
   const t = clean(document.getElementById("tokenInput").value);
-  if (g && t) {
-    localStorage.setItem("gh_gist", g);
-    localStorage.setItem("gh_token", t);
+  if (t) {
+    localStorage.setItem("ya_token", t);
     checkStatus();
   }
 }
 
+async function writeValue(val, token) {
+  const upRes = await fetch("https://yandex.net" + encodeURIComponent(FILE_PATH) + "&overwrite=true", {
+    headers: { "Authorization": "OAuth " + token }
+  });
+  if (!upRes.ok) throw new Error("Ошибка API: " + upRes.status);
+  const upData = await upRes.json();
+  const putRes = await fetch(upData.href, {
+    method: "PUT",
+    body: val
+  });
+  if (!putRes.ok) throw new Error("Ошибка записи: " + putRes.status);
+}
+
 async function checkStatus() {
-  const gistId = getGistId();
   const token = getToken();
-  if (!gistId || !token) {
-    document.getElementById("statusBox").innerText = "Введите данные ниже";
+  if (!token) {
+    document.getElementById("statusBox").innerText = "Введите токен ниже";
     document.getElementById("setup").style.display = "block";
     return;
   }
   document.getElementById("setup").style.display = "none";
   try {
-    const res = await fetch("https://github.com" + gistId + "?t=" + Date.now(), {
-      headers: { 
-        "Authorization": "Bearer " + token,
-        "Accept": "application/vnd.github+json"
-      }
+    const dlRes = await fetch("https://yandex.net" + encodeURIComponent(FILE_PATH), {
+      headers: { "Authorization": "OAuth " + token }
     });
-    if (!res.ok) {
-      document.getElementById("statusBox").innerText = "Ошибка GitHub: " + res.status;
+    if (dlRes.status === 404) {
+      await writeValue("1", token);
+      currentState = "1";
+      updateUI();
       return;
     }
-    const data = await res.json();
-    currentState = data.files["status.txt"].content.trim();
+    if (!dlRes.ok) {
+      document.getElementById("statusBox").innerText = "Ошибка Яндекса: " + dlRes.status;
+      return;
+    }
+    const dlData = await dlRes.json();
+    const fileRes = await fetch(dlData.href);
+    currentState = (await fileRes.text()).trim();
     updateUI();
   } catch (e) {
-    document.getElementById("statusBox").innerText = "Блок сети: " + e.message;
+    document.getElementById("statusBox").innerText = "Ошибка: " + e.message;
   }
 }
 
@@ -102,32 +114,18 @@ function updateUI() {
 }
 
 async function toggleState() {
-  const gistId = getGistId();
   const token = getToken();
   const nextState = currentState === "1" ? "0" : "1";
   const btn = document.getElementById("toggleBtn");
   btn.disabled = true;
   btn.innerText = "Отправка...";
   try {
-    const res = await fetch("https://github.com" + gistId, {
-      method: "PATCH",
-      headers: {
-        "Authorization": "Bearer " + token,
-        "Accept": "application/vnd.github+json",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({ files: { "status.txt": { content: nextState } } })
-    });
-    if (!res.ok) {
-      document.getElementById("msg").innerText = "Ошибка сохранения: " + res.status;
-      btn.disabled = false;
-      return;
-    }
+    await writeValue(nextState, token);
     currentState = nextState;
     updateUI();
-    document.getElementById("msg").innerText = "Готово! На ПК применится за 10 сек.";
+    document.getElementById("msg").innerText = "Готово! На ПК сработает за 10 сек.";
   } catch (e) {
-    document.getElementById("msg").innerText = "Ошибка сети: " + e.message;
+    document.getElementById("msg").innerText = e.message;
     btn.disabled = false;
   }
 }
