@@ -7,7 +7,7 @@
 <style>
   body { background: #121212; color: #fff; font-family: -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
   .card { background: #1e1e1e; padding: 25px; border-radius: 20px; width: 100%; max-width: 360px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
-  .status { font-size: 22px; font-weight: bold; margin: 20px 0; padding: 15px; border-radius: 12px; background: #2a2a2a; }
+  .status { font-size: 20px; font-weight: bold; margin: 20px 0; padding: 15px; border-radius: 12px; background: #2a2a2a; word-break: break-word; }
   .on { color: #ff5252; border: 1px solid #ff5252; }
   .off { color: #69f0ae; border: 1px solid #69f0ae; }
   button { width: 100%; padding: 18px; font-size: 18px; font-weight: bold; border: none; border-radius: 14px; cursor: pointer; margin-top: 10px; transition: 0.2s; }
@@ -15,6 +15,7 @@
   .btn-toggle:active { transform: scale(0.97); }
   input { width: 100%; padding: 12px; margin-top: 10px; border-radius: 10px; border: 1px solid #333; background: #121212; color: #fff; box-sizing: border-box; }
   .small { font-size: 12px; color: #888; margin-top: 15px; }
+  .reset-link { color: #666; font-size: 12px; margin-top: 18px; display: inline-block; text-decoration: underline; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -29,6 +30,7 @@
     <button style="background:#333; color:#fff; padding:10px; font-size:14px;" onclick="saveCreds()">Сохранить</button>
   </div>
   <div id="msg" class="small"></div>
+  <div class="reset-link" onclick="resetCreds()">Сбросить ID и токен</div>
 </div>
 
 <script>
@@ -37,14 +39,18 @@ let currentState = "1";
 function getGistId() { return localStorage.getItem("gh_gist") || ""; }
 function getToken() { return localStorage.getItem("gh_token") || ""; }
 
+function resetCreds() {
+  localStorage.removeItem("gh_gist");
+  localStorage.removeItem("gh_token");
+  location.reload();
+}
+
 function saveCreds() {
   const g = document.getElementById("gistInput").value.trim();
   const t = document.getElementById("tokenInput").value.trim();
   if (g && t) {
     localStorage.setItem("gh_gist", g);
     localStorage.setItem("gh_token", t);
-    document.getElementById("gistInput").value = "";
-    document.getElementById("tokenInput").value = "";
     checkStatus();
   }
 }
@@ -54,18 +60,30 @@ async function checkStatus() {
   const token = getToken();
   if (!gistId || !token) {
     document.getElementById("statusBox").innerText = "Введите данные ниже";
+    document.getElementById("setup").style.display = "block";
     return;
   }
   document.getElementById("setup").style.display = "none";
   try {
     const res = await fetch(`https://github.com{gistId}?t=${Date.now()}`, {
-      headers: { "Authorization": `token ${token}` }
+      headers: { 
+        "Authorization": `Bearer ${token}`,
+        "Accept": "application/vnd.github+json"
+      }
     });
+    if (!res.ok) {
+      document.getElementById("statusBox").innerText = "Ошибка GitHub: " + res.status;
+      return;
+    }
     const data = await res.json();
+    if (!data.files || !data.files["status.txt"]) {
+      document.getElementById("statusBox").innerText = "Файл status.txt не найден";
+      return;
+    }
     currentState = data.files["status.txt"].content.trim();
     updateUI();
   } catch (e) {
-    document.getElementById("statusBox").innerText = "Ошибка сети";
+    document.getElementById("statusBox").innerText = "Нет связи: " + e.message;
   }
 }
 
@@ -94,19 +112,25 @@ async function toggleState() {
   btn.disabled = true;
   btn.innerText = "Отправка...";
   try {
-    await fetch(`https://github.com{gistId}`, {
+    const res = await fetch(`https://github.com{gistId}`, {
       method: "PATCH",
       headers: {
-        "Authorization": `token ${token}`,
+        "Authorization": `Bearer ${token}`,
+        "Accept": "application/vnd.github+json",
         "Content-Type": "application/json"
       },
       body: JSON.stringify({ files: { "status.txt": { content: nextState } } })
     });
+    if (!res.ok) {
+      document.getElementById("msg").innerText = "Ошибка сохранения: " + res.status;
+      btn.disabled = false;
+      return;
+    }
     currentState = nextState;
     updateUI();
     document.getElementById("msg").innerText = "Готово! На ПК применится за 10 сек.";
   } catch (e) {
-    document.getElementById("msg").innerText = "Ошибка отправки";
+    document.getElementById("msg").innerText = "Ошибка сети: " + e.message;
     btn.disabled = false;
   }
 }
