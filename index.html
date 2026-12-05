@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Пульт</title>
+<style>
+  body { background: #121212; color: #fff; font-family: -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+  .card { background: #1e1e1e; padding: 25px; border-radius: 20px; width: 100%; max-width: 360px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+  .status { font-size: 20px; font-weight: bold; margin: 20px 0; padding: 15px; border-radius: 12px; background: #2a2a2a; word-break: break-word; }
+  .on { color: #ff5252; border: 1px solid #ff5252; }
+  .off { color: #69f0ae; border: 1px solid #69f0ae; }
+  button { width: 100%; padding: 18px; font-size: 18px; font-weight: bold; border: none; border-radius: 14px; cursor: pointer; margin-top: 10px; transition: 0.2s; }
+  .btn-toggle { background: #3d5afe; color: white; }
+  .btn-toggle:active { transform: scale(0.97); }
+  input { width: 100%; padding: 12px; margin-top: 10px; border-radius: 10px; border: 1px solid #333; background: #121212; color: #fff; box-sizing: border-box; }
+  .small { font-size: 12px; color: #888; margin-top: 15px; }
+  .reset-link { color: #666; font-size: 12px; margin-top: 18px; display: inline-block; text-decoration: underline; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div style="font-size: 16px; color: #aaa;">Управление ПК</div>
+  <div id="statusBox" class="status">Загрузка...</div>
+  <button id="toggleBtn" class="btn-toggle" onclick="toggleState()" disabled>Подождите...</button>
+  
+  <div id="setup" style="margin-top: 20px; border-top: 1px solid #333; padding-top: 15px;">
+    <input type="password" id="tokenInput" placeholder="Вставь Яндекс OAuth-токен">
+    <button style="background:#333; color:#fff; padding:10px; font-size:14px;" onclick="saveToken()">Сохранить</button>
+  </div>
+  <div id="msg" class="small"></div>
+  <div class="reset-link" onclick="resetToken()">Сбросить токен</div>
+</div>
+
+<script>
+const BASE = "https://" + "cloud-api.yandex.net/v1/disk/resources";
+const FOLDER_PATH = "disk:/pc_block_state";
+let currentState = "1";
+
+function clean(str) { return (str || "").replace(/[^a-zA-Z0-9_-]/g, ""); }
+function getToken() { return clean(localStorage.getItem("ya_token")); }
+
+function resetToken() {
+  localStorage.removeItem("ya_token");
+  location.reload();
+}
+
+function saveToken() {
+  const t = clean(document.getElementById("tokenInput").value);
+  if (t) {
+    localStorage.setItem("ya_token", t);
+    checkStatus();
+  }
+}
+
+async function setStateOnDisk(val, token) {
+  // Создаем папку если её еще нет
+  await fetch(BASE + "?path=" + encodeURIComponent(FOLDER_PATH), {
+    method: "PUT",
+    headers: { "Authorization": "OAuth " + token }
+  });
+  // Записываем состояние 1 или 0 прямо в свойство папки (без скачивания файлов и CORS-ошибок)
+  const res = await fetch(BASE + "?path=" + encodeURIComponent(FOLDER_PATH), {
+    method: "PATCH",
+    headers: {
+      "Authorization": "OAuth " + token,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ custom_properties: { block: val } })
+  });
+  if (!res.ok) throw new Error("Ошибка API: " + res.status);
+}
+
+async function checkStatus() {
+  const token = getToken();
+  if (!token) {
+    document.getElementById("statusBox").innerText = "Введите токен ниже";
+    document.getElementById("setup").style.display = "block";
+    return;
+  }
+  document.getElementById("setup").style.display = "none";
+  try {
+    const res = await fetch(BASE + "?path=" + encodeURIComponent(FOLDER_PATH) + "&fields=custom_properties", {
+      headers: { "Authorization": "OAuth " + token }
+    });
+    if (res.status === 404) {
+      await setStateOnDisk("1", token);
+      currentState = "1";
+      updateUI();
+      return;
+    }
+    if (!res.ok) {
+      document.getElementById("statusBox").innerText = "Ошибка Яндекса: " + res.status;
+      return;
+    }
+    const data = await res.json();
+    currentState = (data.custom_properties && data.custom_properties.block === "0") ? "0" : "1";
+    updateUI();
+  } catch (e) {
+    document.getElementById("statusBox").innerText = "Ошибка: " + e.message;
+  }
+}
+
+function updateUI() {
+  const box = document.getElementById("statusBox");
+  const btn = document.getElementById("toggleBtn");
+  btn.disabled = false;
+  if (currentState === "1") {
+    box.innerText = "🔒 БЛОК ВКЛЮЧЕН";
+    box.className = "status on";
+    btn.innerText = "Разблокировать";
+    btn.style.background = "#00c853";
+  } else {
+    box.innerText = "🔓 РАЗБЛОКИРОВАНО";
+    box.className = "status off";
+    btn.innerText = "Заблокировать";
+    btn.style.background = "#d50000";
+  }
+}
+
+async function toggleState() {
+  const token = getToken();
+  const nextState = currentState === "1" ? "0" : "1";
+  const btn = document.getElementById("toggleBtn");
+  btn.disabled = true;
+  btn.innerText = "Отправка...";
+  try {
+    await setStateOnDisk(nextState, token);
+    currentState = nextState;
+    updateUI();
+    document.getElementById("msg").innerText = "Готово! На ПК сработает за 10 сек.";
+  } catch (e) {
+    document.getElementById("msg").innerText = e.message;
+    btn.disabled = false;
+  }
+}
+
+checkStatus();
+</script>
+</body>
+</html>
